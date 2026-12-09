@@ -1,0 +1,20 @@
+[workspace]
+name = "route"
+channels = ["conda-forge"]
+platforms = ["osx-arm64", "osx-64", "linux-64"]
+
+[dependencies]
+python = "3.12.*"
+maturin = ">=1.7,<2"
+rust = ">=1.80"
+pip = "*"
+
+[tasks]
+develop = "maturin develop --release"
+test-rs = "cargo test --release"
+demo-rs = "cargo run --release --example demo -- data/map_HFPD_1_3qc.json"
+demo-py = { cmd = "python python/demo.py data/map_HFPD_1_3qc.json", depends-on = ["develop"] }
+experiments = "cargo run --release --bin experiments -- data/map_HFPD_1_3qc.json web/data"
+sweeps = "cargo run --release --bin sweeps -- data/map_HFPD_1_3qc.json web/data"
+bundle = "python scripts/bundle.py"
+serve = "python -m http.server 8765"

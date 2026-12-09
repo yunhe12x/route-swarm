@@ -1,0 +1,971 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>仓储拓扑路径规划</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<link rel="stylesheet" id="hl-light" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css">
+<link rel="stylesheet" id="hl-dark" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" disabled>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<div class="tip" id="tip"></div>
+<div class="layout">
+<nav class="side" id="nav">
+  <div class="brand"><span class="logo"></span>route_core</div>
+  <div class="sub">同一张仓库拓扑图上的<br>问题 · 证明 · 算法 · 实验</div>
+  <a href="#hero">开篇</a>
+  <a href="#overview">地图与数据层</a>
+  <a href="#framework">系统化建模框架</a>
+  <a href="#atlas">算法图谱</a>
+  <div class="grp">核心概念</div>
+  <a href="#concepts">术语直觉</a>
+  <a href="#guarantee">保证阶梯 · 最优 vs 证书</a>
+  <a href="#regime">建模演化 · 规模边界</a>
+  <div class="grp" style="--lc:var(--series-5)">L1 问题建模</div>
+  <a href="#l1">多目标与帕累托</a>
+  <div class="grp" style="--lc:var(--series-1)">L2 路径搜索</div>
+  <a href="#p1">静态最短路 · A* 家族</a>
+  <a href="#p2">动态最短路 · D* Lite</a>
+  <div class="grp" style="--lc:var(--series-3)">L3 多机器人协调</div>
+  <a href="#p3">MAPF · 预约 / PP / CBS</a>
+  <a href="#p4">持续 MAPF · RHCR</a>
+  <div class="grp" style="--lc:var(--series-4)">L4 组合优化</div>
+  <a href="#p5">指派 · 精确 vs 元启发式</a>
+  <div class="grp" style="--lc:var(--series-2)">L5 长期动态决策</div>
+  <a href="#p6">MDP · 值迭代 / Q-learning</a>
+  <a href="#rlwhen">RL 何时值得用</a>
+  <a href="#p7">学习 + 规划</a>
+  <div class="grp" style="--lc:var(--neutral-ref)">L6 理论分析</div>
+  <a href="#l6">复杂性 · 图论 · 排队论</a>
+  <div class="grp">全局</div>
+  <a href="#compare">跨算法全景对比</a>
+  <a href="#gaps">差距全景 · 参数扫描</a>
+  <a href="#boundary">适用边界与结论</a>
+  <a href="#repro">代码与复现</a>
+  <button class="theme-btn" id="themeBtn">◐ 切换明暗</button>
+</nav>
+
+<main>
+<!-- ============================ HERO ============================ -->
+<section id="hero" class="hero">
+  <div class="hero-text">
+    <div class="kicker">Warehouse AMR · Topological Path Planning</div>
+    <h1>一张地图，六个层次，<br><span class="grad">十八种算法</span>的定位与证明</h1>
+    <p class="lead">从“单车怎么走最短”到“一百台车怎么不堵”，路径规划是一个<b>分层决策系统</b>。本页在同一张真实仓库拓扑图（805 节点 / 2101 条有向边）上，逐层给出<b>问题定义 → 优化目标 → 算法评估函数 → 适用前提 → 最优性保证 → 复杂度 → 实验</b>，并且每个算法都可以直接在地图上交互运行。</p>
+    <div class="hero-cta">
+      <a class="cta" href="#framework">从建模框架开始 →</a>
+      <a class="cta ghost" href="#p1">直接玩 A* 实验台</a>
+      <a class="cta ghost" href="#compare">看全局对比</a>
+    </div>
+  </div>
+  <div class="hero-map mapbox"><svg id="mapHero"></svg>
+    <div class="hero-badge"><b id="heroT">t = 0</b><span>RHCR · 32 台机器人持续运行（Rust 仿真回放）</span></div></div>
+  <div class="tiles" id="heroTiles"></div>
+</section>
+
+<!-- ============================ OVERVIEW ============================ -->
+<section id="overview">
+  <div class="kicker">数据层 · 地图</div>
+  <h2>地图：有向拓扑图与它的结构</h2>
+  <p class="lead">所有算法共享同一个数据接口层：CSR 正向 + 反向邻接表，边代价 \(c_e=\ell_e\cdot w_e\)。切换图层查看图的结构特征，悬停节点查看属性，按住 ⌘/Ctrl 滚轮（或触控板捏合）缩放，拖拽平移。</p>
+  <div class="controls" id="ovLayers"></div>
+  <div class="mapbox"><svg id="mapOverview"></svg></div>
+  <div class="legend" id="overviewLegend"></div>
+  <div class="grid2">
+    <div class="card warnbox">
+      <div class="label">地图格式要点</div>
+      <ul class="tight">
+        <li><code>floorList[0].nodeList</code>：节点（<code>nodeLabel</code>、<code>xCoordinate</code>/<code>yCoordinate</code>，单位米）。</li>
+        <li><code>edgeList</code>：<b>有向边</b>，双向通道拆成两条；\(c_e=\text{edgeLength}\times\text{edgeWeight}\)，<code>edgeWeight</code> ∈ {1, 3}。</li>
+        <li><b>5 个强连通分量</b>：两个大区域之间只有单向连接，任意两点约一半不可达。多车实验都在最大分量（448 节点）内采样。</li>
+      </ul>
+    </div>
+    <div class="card">
+      <div class="label">数据接口层（Rust trait）</div>
+<pre class="mini"><code>pub trait GraphView {
+    fn num_nodes(&amp;self) -&gt; usize;
+    fn for_each_neighbor&lt;F: FnMut(u32, u32, f64)&gt;(&amp;self, u: u32, f: F);
+    fn heuristic(&amp;self, u: u32, goal: u32) -&gt; f64; // 可采纳
+}</code></pre>
+      <p class="muted">新地图格式只需新写一个 loader；Python 通过 PyO3 读取同一份数组；本页的交互实验台使用同构的 JS 移植（<code>web/engine.js</code>），批量实验数字全部来自 Rust。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ FRAMEWORK ============================ -->
+<section id="framework">
+  <div class="kicker">Systematic Modeling</div>
+  <h2>系统化建模框架：六个层次，各回答一个问题</h2>
+  <p class="lead">先建模、再选方法。上层确定<b>目标与约束</b>，下层在约束内求<b>可行解</b>，执行结果再反馈给上层。每一层的数学工具和可证明的结论各不相同，所以比较算法之前，必须先确认它们处在同一层、面对同一个问题模型。</p>
+
+  <h3>建模流水线：从仓库现场到可证明的结论</h3>
+  <div class="pipeline" id="pipeline"></div>
+
+  <h3>层次结构</h3>
+  <div class="stack-wrap">
+    <div class="layers" id="layerStack"></div>
+    <div class="stack-side">
+      <div class="arrow-down">目标 · 约束 · 参数<br>↓</div>
+      <div class="arrow-up">↑<br>可行解 · 统计量</div>
+    </div>
+  </div>
+
+  <h3>选型向导：回答四个问题，定位到层与算法</h3>
+  <div class="card guide">
+    <div class="guide-q" id="guideQ"></div>
+    <div class="guide-out" id="guideOut"></div>
+  </div>
+
+  <h3>方法定位矩阵</h3>
+  <p class="muted">决策粒度、时间尺度、保证类型这三个维度不同的方法，不应被直接拿来比较。</p>
+  <div class="card table-wrap flush"><table id="posMatrix"></table></div>
+</section>
+
+<!-- ============================ ATLAS ============================ -->
+<section id="atlas">
+  <div class="kicker">Algorithm Atlas</div>
+  <h2>算法图谱：每个算法的“身份证”</h2>
+  <p class="lead">每张卡片回答同样的四个问题：<b>它解决什么问题、优化什么目标、靠什么函数做决策、复杂度多少</b>。点击卡片跳到对应的推导与实验台。</p>
+  <div class="controls" id="atlasFilter"></div>
+  <div class="atlas" id="atlasGrid"></div>
+  <h3>问题模型 ≠ 算法</h3>
+  <div class="card table-wrap flush">
+  <table>
+    <thead><tr><th>问题模型</th><th>决策变量</th><th>优化目标</th><th>复杂度</th><th>本项目实现</th><th>可证明的保证</th></tr></thead>
+    <tbody>
+      <tr><td>单机静态最短路 SP</td><td>路径 \(P\)</td><td>\(\min\sum_{e\in P}c_e\)</td><td>P，\(O(m+n\log n)\)</td><td>BFS / Dijkstra / A* / wA*</td><td>A*：\(h\) 一致 ⇒ 最优；wA*：\(\le w\cdot\text{OPT}\)</td></tr>
+      <tr><td>单机动态最短路 DSP</td><td>每次变化后的路径</td><td>同上（边权随时间变化）</td><td>每次 ≤ 一次完整搜索</td><td>D* Lite</td><td>每次重规划后最优</td></tr>
+      <tr><td>多目标最短路</td><td>路径 \(P\)</td><td>\(\min(f_1,f_2)\) 帕累托</td><td>前沿最坏指数级</td><td>Martins 标签法</td><td>完整前沿</td></tr>
+      <tr><td>多机 MAPF</td><td>时空路径 \(\{\pi_i\}\)</td><td>SOC \(\sum_i T_i\) / makespan</td><td>NP-hard</td><td>预约 / PP / CBS</td><td>CBS：SOC 最优；PP：可行但不完备</td></tr>
+      <tr><td>持续 MAPF (Lifelong)</td><td>在线策略</td><td>吞吐 \(\Theta\)</td><td>在线问题</td><td>预约 / RHCR</td><td>窗口内无冲突</td></tr>
+      <tr><td>MAPD / 时间扩展 ILP</td><td>\(x_{i,e,t}\)、指派 \(x_{ij}\)</td><td>线性目标</td><td>ILP NP-hard；指派 P</td><td>匈牙利 + 对偶证书</td><td>指派全单模 ⇒ 精确最优</td></tr>
+      <tr><td>MDP</td><td>策略 \(\pi(a\mid s)\)</td><td>\(\min\ \mathbb E\sum_t c_t\)</td><td>表格型多项式</td><td>值迭代 / Q-learning</td><td>Bellman 唯一不动点</td></tr>
+      <tr><td>学习 + 规划</td><td>学到的权重 + 规划器</td><td>可解率 / 吞吐</td><td>取决于规划层</td><td>拥堵价格 + PP</td><td>安全性由规划层保证</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<!-- ============================ CONCEPTS ============================ -->
+<section id="concepts">
+  <div class="kicker">Intuition First</div>
+  <h2>术语直觉：先有画面，再看公式</h2>
+  <p class="lead">全文中带虚线下划线的词都可以<b>悬停</b>查看一句话解释，<b>点击</b>跳到这里的术语卡。每张卡按同一格式：一句直觉 → 一张小图 → 形式定义 → 在这张地图上的例子。</p>
+  <div class="controls"><div class="controls" id="glFilter" style="margin:0"></div><input id="glSearch" class="search" placeholder="搜索术语，如 一致、证书、冲突…"></div>
+  <div class="gl-grid" id="glGrid"></div>
+</section>
+
+<!-- ============================ GUARANTEE ============================ -->
+<section id="guarantee">
+  <div class="kicker">What Do You Actually Know?</div>
+  <h2>保证阶梯：“最优”和“最优 + 证书”差在哪里</h2>
+  <p class="lead">“保证”回答的是：<b>拿到输出之后，你对它的质量能确定什么</b>。关键在于谁来担保。<b>最优</b>由算法的证明担保：你得相信前提成立（例如 \(h\) 一致），也得相信代码没写错，而输出本身只是一条路径，它自己证明不了什么。<b>最优 + 证书</b>则是输出里附带一份凭据（下界），任何人用一个比求解简单得多的程序就能当场核验“解 = 下界”，不必信任求解器。</p>
+  <div class="grid2 g-ladder">
+    <div class="ladder" id="gLadder"></div>
+    <div class="card" id="gSide"></div>
+  </div>
+  <p class="muted">点击左侧任一级查看对应的“下界—解”区间图。每往上一级，你对 OPT 位置的了解就多一分：从“完全不知道”，到“落在一个区间里”，再到“已被当场验证”。</p>
+
+  <h3>亲手核验一个证书：最短路的距离势</h3>
+  <div class="grid2">
+    <div class="card defbox">
+      <div class="label">为什么距离势是证书（最短路的 LP 对偶）</div>
+      <p>给每个节点一个数 \(d(\cdot)\)。如果<b>每条边</b>都满足 \(d(v)\le d(u)+c_{uv}\)，那么对任意一条 S→T 路径 \(P\)，沿路相加、中间项全部抵消：</p>
+      $$\text{cost}(P)=\sum_{(u,v)\in P}c_{uv}\ \ge\ \sum_{(u,v)\in P}\big(d(v)-d(u)\big)=d(T)-d(S).$$
+      <p>所以 \(d(T)-d(S)\) 是<b>所有</b>路径的下界。如果我们给出的路径恰好取到它（每条边取等号），它就是最优，证毕。检查只需扫一遍边表。对最短路来说，它和求解同为线性级，好处在于<b>独立</b>：检查程序只有 5 行，不依赖 Dijkstra 实现是否正确，也不依赖启发式是否一致。对指派问题，检查是 \(O(n^2)\)，求解是 \(O(n^3)\)，好处还包括速度。</p>
+    </div>
+    <div class="card">
+      <div class="label">最优 vs 最优 + 证书</div>
+      <table class="mini-t">
+        <tr><th></th><th>最优</th><th>最优 + 证书</th></tr>
+        <tr><td>谁担保</td><td>算法的定理</td><td>输出自带的凭据</td></tr>
+        <tr><td>能否独立核验</td><td>只能再算一遍</td><td>线性时间检查</td></tr>
+        <tr><td>代码有 bug</td><td>可能悄悄出错</td><td>检查会失败</td></tr>
+        <tr><td>前提不成立</td><td>结论失效、无提示</td><td>检查会失败</td></tr>
+        <tr><td>本页例子</td><td>A*、CBS、D* Lite</td><td>匈牙利（\(u,v\)）、距离势</td></tr>
+      </table>
+      <p class="muted">证书也可以来自算法之外：对 PP 这样的启发式，各车独立最短路之和就是一个现成下界，事后就能给出“最多差多少”。<b>启发式 + 好下界 = 质量可量化</b>。</p>
+    </div>
+  </div>
+  <div class="lab">
+    <div class="lab-head"><span class="lab-tag">证书检查器</span>求解器给出“路径 + 每个节点的势 \(d\)”，检查器只做两件事：所有边满足约束？路径上每条边取等号？</div>
+    <div class="howto"><div><span class="hn">1</span><b>怎么操作</b><p>切换三种输入：正确的证书、换成一条次优路径、把某个节点的势偷偷调大；或换一个查询</p></div>
+      <div><span class="hn">2</span><b>看哪里</b><p>蓝线 = 待检查路径；橙色 = 路径上不紧的边（有松弛）；红色 = 违反约束的边；悬停边查看松弛量</p></div>
+      <div><span class="hn">3</span><b>说明什么</b><p>证书能区分三种情况：<b>已证最优</b>、<b>已证非最优且知道差多少</b>、<b>证书本身是假的</b>。纯“最优”算法的输出做不到这一点</p></div></div>
+    <div class="controls"><div class="controls" id="certMode" style="margin:0"></div><button id="certNew">换一个查询</button></div>
+    <div class="lab-grid">
+      <div class="mapbox"><svg id="mapCert"></svg>
+        <div class="legend overlay"><span><i style="background:var(--series-1)"></i>路径</span><span><i style="background:var(--series-4)"></i>不紧的边</span><span><i style="background:var(--critical)"></i>违反约束</span></div></div>
+      <div class="side-panel" id="certOut"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ REGIME ============================ -->
+<section id="regime">
+  <div class="kicker">Model · Constraints · Scale → Method</div>
+  <h2>建模演化：约束和规模加到哪一步，换哪一类方法</h2>
+  <p class="lead">同一个“把车送到目的地”的需求，每加一条约束，问题模型就变一次：状态空间、复杂度类别和可用方法都跟着变。下面先沿约束阶梯往上走，看<b>难度从哪里来</b>；再用 Rust 实测数据画出<b>方法相图</b>，看在什么规模、什么时间预算下，精确算法让位给启发式，启发式又在哪里失效。</p>
+
+  <h3>1 · 约束阶梯：每一步加一条约束</h3>
+  <div class="rg-steps" id="rgSteps"></div>
+  <div class="controls"><label class="inline">机器人 / 任务数 \(N\) <input type="range" id="rgN" min="1" max="100" value="10" style="width:180px"><b class="stat" id="rgNV">10</b></label><span class="muted">只影响第 4–6 级（与车数有关的模型）</span></div>
+  <div class="card" id="rgCard"></div>
+  <div class="card chart-card"><h4>各级模型的状态空间（对数刻度）</h4><div class="chart"><canvas id="cRgSpace"></canvas></div>
+    <p class="muted">前三级在 \(10^4\) 以内，加多少条单车约束都可以精确求解；第 4 级之后状态数随 \(N\) 指数增长。拖动 \(N\)，看第 4–6 级越过“每秒可枚举”和“宇宙原子数”两条线。状态空间大不等于一定难（指派有 \(N!\) 种方案却是多项式可解），但它决定了<b>朴素搜索</b>何时失效。</p></div>
+
+  <h3>2 · 方法相图：本图实测（Rust，多车协调）</h3>
+  <div class="lab">
+    <div class="lab-head"><span class="lab-tag">相图</span>每格 = 该方法在该规模下的成功率（Rust 批量实验，1.5 s 超时）；斜纹 = 平均耗时超出所选预算</div>
+    <div class="howto"><div><span class="hn">1</span><b>怎么操作</b><p>拖动“时间预算”：从 1 ms（实时避障）到 3 s（离线批规划）</p></div>
+      <div><span class="hn">2</span><b>看哪里</b><p>顶部色带 = 每个规模下“还能用的最强一类方法”（成功率 ≥ 70% 且平均耗时在预算内）；格子深浅 = 成功率；悬停看耗时</p></div>
+      <div><span class="hn">3</span><b>说明什么</b><p>精确 → 启发式 → 学习 → 全部失效，分界线由<b>规模</b>和<b>预算</b>共同决定；预算越紧，精确区越窄</p></div></div>
+    <div class="controls"><label class="inline">时间预算 <input type="range" id="rgBud" min="0" max="4" value="3" style="width:160px"><b class="stat" id="rgBudV"></b></label></div>
+    <div class="table-wrap" id="rgPhase"></div>
+    <div class="rg-summary" id="rgSummary"></div>
+  </div>
+  <div class="grid2">
+    <div class="card chart-card"><h4>耗时随规模增长（实测，对数–对数）</h4><div class="chart tall"><canvas id="cRgGrow"></canvas></div>
+      <p class="muted">只画成功的规模点。匈牙利是一条斜率 ≈ 3 的直线（多项式）；CBS 在 N = 4→12 之间耗时翻了三个数量级，然后撞上超时（指数增长）。红色虚线是上面选择的时间预算。</p></div>
+    <div class="card">
+      <div class="label">什么时候精确算法不再合适</div>
+      <ul class="tight">
+        <li><b>问题是 NP-hard，且规模参数在指数上</b>：CBS 在 N = 8 需要 257 ms，N = 16 全部超时。</li>
+        <li><b>预算短</b>：实时重规划常要求 ≤ 100 ms，精确区随之缩到 N ≤ 4–8。</li>
+        <li><b>约束强耦合</b>（时空 + 指派 + 时间窗），无法拆成多项式子问题。</li>
+        <li>反例：<b>问题有多项式结构时</b>，规模再大也用精确算法。指派 N = 80 只要 0.36 ms，按 \(O(N^3)\) 外推 N = 1000 也不到 1 s。</li>
+      </ul>
+      <div class="label" style="margin-top:12px">什么时候启发式也不再合适</div>
+      <ul class="tight">
+        <li><b>可行解本身变得稀少</b>（高密度）：没有回溯的启发式连可行解都找不到。PP 在 N = 48 时成功率 30–38%，N = 64 时为 0；PIBT 在单向通道处活锁；预约规则更早死锁。能撑住的是<b>带系统性回溯的方法</b>：有界次优的 ECBS（w = 1.5 到 N = 64 全部可解）和完备的 LaCAM。</li>
+        <li><b>需要质量保证或认证</b>：没有下界就不知道差多少。SA 在 N = 80 短预算下差 4.3%，它自己并不知道。</li>
+        <li><b>环境持续变化</b>：一次性离线优化很快过时，需要滚动时域与学习（L5）。</li>
+        <li><b>问题其实是多项式的</b>：此时启发式纯属浪费。贪心指派平均差 15%，匈牙利同样快且最优。</li>
+      </ul>
+      <div class="label" style="margin-top:12px">两者都失效之后：改模型，而不是换算法</div>
+      <p>分区或单向交通规则（缩小冲突）、限流 / 降低 \(N\)、分层分解（指派 → 路径 → 执行），以及“学习参数 + 安全规划层”。本图 N = 96 时，所有已实现的方法（包括 ECBS 与 LaCAM）在时限内都基本失效，这时只能从模型上动手。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ L1 PARETO ============================ -->
+<section id="l1" class="algo" style="--lc:var(--series-5)">
+  <div class="sec-head"><span class="chip">L1 问题建模</span><span class="q">优化什么目标</span></div>
+  <h2>单目标、加权和与帕累托前沿</h2>
+  <p class="lead">同一对起终点，“最短”只是一种目标。AMR 每次原地转向都要减速、旋转、重新定位，所以里程与转向次数是两个相互冲突的目标。目标函数一变，状态空间、算法和可证明的结论都会跟着变。</p>
+  <div class="spec" data-specs="pareto"></div>
+  <div class="card defbox">
+    <div class="label">问题定义：双目标最短路</div>
+    $$f_1(P)=\sum_{e\in P}\ell_e\ \ (\text{里程}),\qquad f_2(P)=\#\{\text{相邻两边夹角}>30^\circ\}\ \ (\text{转向次数}).$$
+    <p>\(P\) <b>支配</b> \(Q\)：\(f_1(P)\le f_1(Q)\)、\(f_2(P)\le f_2(Q)\) 且至少一个严格成立。不被任何路径支配的路径构成<b>帕累托前沿</b>。三种建模方式：</p>
+    <div class="grid3 inner">
+      <div><div class="label">单目标</div>\(\min f_1\)：只得到前沿一个端点。</div>
+      <div><div class="label">加权和</div>\(\min f_1+\lambda f_2\)：只能得到下凸包上的<b>支撑点</b>。</div>
+      <div><div class="label">ε-约束 / 标签法</div>\(\min f_1\ \text{s.t.}\ f_2\le\varepsilon\)：可以得到每一个前沿点。</div>
+    </div>
+  </div>
+
+  <div class="lab">
+    <div class="lab-head"><span class="lab-tag">实验台</span>点击地图设置起点和终点（交替），拖动 λ 与 ε 观察哪一个前沿点被选中</div>
+    <div class="controls"><button id="l1Preset">预设：前沿最大的一对</button><button id="l1Rand">随机找一个多点前沿</button><span class="muted stat" id="l1Stat"></span></div>
+    <div class="grid2">
+      <div>
+        <div class="chart tall"><canvas id="cL1"></canvas></div>
+        <div class="sliders">
+          <label><span>加权和 \(\lambda\)（每次转向折算多少米）</span><input type="range" id="l1Lam" min="0" max="100" value="30"><b class="stat" id="l1LamV"></b></label>
+          <label><span>ε-约束 \(f_2\le\varepsilon\)</span><input type="range" id="l1Eps" min="0" max="10" value="10"><b class="stat" id="l1EpsV"></b></label>
+        </div>
+      </div>
+      <div><div class="mapbox"><svg id="mapL1"></svg></div>
+        <div class="legend"><span><i style="background:var(--series-1)"></i>加权和选中</span><span><i class="dash" style="color:var(--series-2)"></i>ε-约束选中</span><span><i class="dot" style="background:var(--critical)"></i>转向点</span></div>
+      </div>
+    </div>
+    <div class="callout" id="l1Note"></div>
+  </div>
+
+  <div class="tabs">
+    <div class="tabbar"><button data-tab="proof" class="on">数学与证明</button><button data-tab="code">Rust 代码</button></div>
+    <div class="tabpane on" data-pane="proof">
+      <div class="card proof">
+        <div class="label">定理 1 · 加权和找不到非支撑点</div>
+        <p>设 \(P^\circ\) 位于前沿上，但严格位于相邻两点 \(A,B\) 连线的上方（非凸部分）。对任意 \(\lambda\ge0\)，线性函数 \(F=f_1+\lambda f_2\) 在线段 \(AB\) 上的最小值在端点取得；而 \(P^\circ\) 在 \(AB\) 之上，所以 \(\min(F(A),F(B))\lt F(P^\circ)\)。因此 \(P^\circ\) 不是任何加权和问题的最优解。ε-约束取 \(\varepsilon=f_2(P^\circ)\) 时，\(P^\circ\) 恰好最优。<span class="qed">∎</span></p>
+        <p class="muted">在上面的实验台里拖动 λ：空心点（非支撑点）永远不会被加权和选中，但 ε 滑块可以选中它。</p>
+      </div>
+      <div class="card proof">
+        <div class="label">命题 2 · 目标函数改变状态空间</div>
+        <p>\(f_2\) 取决于“从哪条边进入当前节点”，所以单目标最短路的状态 \(v\) 必须扩展为 \((v,e_{\text{in}})\)。在字典序 \((f_1,f_2)\) 出队时，若某状态已出过 \(f_2'\le f_2\) 的标签，则新标签被支配（\(f_1\) 不更小、\(f_2\) 不更小），因此每个状态只需记录已出队的最小 \(f_2\)，剪枝是 \(O(1)\) 的。<span class="qed">∎</span></p>
+      </div>
+    </div>
+    <div class="tabpane" data-pane="code"><details class="code" open data-src="../src/algo/pareto.rs"><summary><b>src/algo/pareto.rs</b> — 双目标标签设定 + 支撑点判定</summary><pre><code class="language-rust"></code></pre></details></div>
+  </div>
+  <div class="zoo-slot"></div>
+</section>
+
+<!-- ============================ P1 ============================ -->
+<section id="p1" class="algo" style="--lc:var(--series-1)">
+  <div class="sec-head"><span class="chip">L2 路径搜索</span><span class="q">如何找到可行路径</span><span class="cls">类别 1 · 图搜索</span></div>
+  <h2>静态最短路：BFS → Dijkstra → A* → Weighted A*</h2>
+  <p class="lead">四个算法其实是<b>同一个 best-first 框架</b>，区别只在“评估函数 \(f\)”：按 \(f\) 从小到大出队、扩展。\(f\) 里放什么，决定了它求解哪个目标、需要什么前提、能保证什么。</p>
+  <div class="formula-strip">
+    <div><span class="fs-name">BFS</span>\(f(n)=\text{depth}(n)\)</div>
+    <div><span class="fs-name">Dijkstra</span>\(f(n)=g(n)\)</div>
+    <div class="hl"><span class="fs-name">A*</span>\(f(n)=g(n)+h(n)\)</div>
+    <div><span class="fs-name">Weighted A*</span>\(f(n)=g(n)+w\cdot h(n)\)</div>
+  </div>
+  <div class="spec" data-specs="bfs,dijkstra,astar,wastar"></div>
+
+  <div class="lab">
+    <div class="lab-head"><span class="lab-tag">实验台</span>点击地图设置起点/终点；逐步播放，观察 OPEN（候选）与 CLOSED（已扩展）如何生长，以及每一步 \(f=g+h\) 的组成</div>
+    <div class="controls" id="p1Algos"></div>
+    <div class="controls">
+      <label class="inline">\(w\) <input type="range" id="p1W" min="10" max="50" value="20" style="width:120px"><b class="stat" id="p1WV">2.0</b></label>
+      <button id="p1Far">最远查询</button><button id="p1Rand">随机起终点</button>
+      <label class="inline"><input type="checkbox" id="p1Theory"> 显示理论扩展集合</label>
+    </div>
+    <div class="controls player"><button id="p1Play" class="primary">▶ 播放</button><button id="p1Step">单步</button>
+      <input type="range" id="p1Slider" min="0" max="100" value="0"><select id="p1Speed"><option value="15">慢</option><option value="45" selected>中</option><option value="140">快</option></select></div>
+    <div class="lab-grid">
+      <div class="mapbox"><svg id="mapP1"></svg>
+        <div class="legend overlay"><span><i class="dot" style="background:var(--seq-1)"></i>CLOSED</span><span><i class="dot ring" style="border-color:var(--series-4)"></i>OPEN</span><span><i class="dot" style="background:var(--critical)"></i>当前出队</span><span><i style="background:var(--series-2)"></i>路径</span></div></div>
+      <div class="side-panel">
+        <div class="label">当前出队节点</div>
+        <div class="fbar" id="p1FBar"></div>
+        <div class="kv" id="p1KV"></div>
+        <div class="label" style="margin-top:12px">OPEN 队首（按 f 排序）</div>
+        <div id="p1Open" class="table-wrap"></div>
+        <div class="label" style="margin-top:12px">出队 f 值序列</div>
+        <div class="chart mini"><canvas id="cP1F"></canvas></div>
+        <p class="muted" id="p1FNote"></p>
+      </div>
+    </div>
+    <h4>同一查询，四个评估函数并排</h4>
+    <div class="quad" id="p1Quad"></div>
+  </div>
+
+  <div class="tabs">
+    <div class="tabbar"><button data-tab="proof" class="on">数学与证明</button><button data-tab="exp">批量实验（Rust）</button><button data-tab="code">Rust 代码</button></div>
+    <div class="tabpane on" data-pane="proof">
+      <div class="card defbox">
+        <div class="label">问题定义</div>
+        <p>有向图 \(G=(V,E)\)，非负边权 \(c:E\to\mathbb R_{\ge0}\)，起点 \(s\)、终点 \(t\)：
+        $$P^{*}=\arg\min_{P:\,s\leadsto t}\ \sum_{e\in P} c_e,\qquad C^{*}=c(P^{*}).$$</p>
+      </div>
+      <div class="grid2">
+        <div class="card proof">
+          <div class="label">定理 3 · 本项目的启发式是一致的</div>
+          <p>\(h(v)=\sigma\lVert x_v-x_t\rVert_2\)，\(\sigma=\min\!\big(1,\min_{(u,v)}c_{uv}/\lVert x_u-x_v\rVert\big)\)（本图 \(\sigma=1\)）。由三角不等式
+          $$h(u)\le\sigma\lVert x_u-x_v\rVert+\sigma\lVert x_v-x_t\rVert\le c_{uv}+h(v),$$
+          且 \(h(t)=0\)，故 \(h\) 一致；沿最优路径累加即得可采纳 \(h(v)\le d^{*}(v)\)。<span class="qed">∎</span></p>
+        </div>
+        <div class="card proof">
+          <div class="label">定理 4 · 一致启发式下 A* 最优，且出队 f 单调</div>
+          <p>若 \(v\) 由 \(u\) 扩展，\(f(v)=g(u)+c_{uv}+h(v)\ge g(u)+h(u)=f(u)\)，所以<b>出队的 f 值单调不减</b>（实验台右侧的 f 序列图）。节点首次出队时 \(g(v)=d(s,v)\)：否则最优路径上必有尚未出队的 \(w\)，\(f(w)\le d(s,v)+h(v)\lt f(v)\)，它应先出队，矛盾。取 \(v=t\) 即最优。<span class="qed">∎</span></p>
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="card proof">
+          <div class="label">推论 5 · 扩展集合（勾选“显示理论扩展集合”）</div>
+          <p>A* 必然扩展 \(\{v: d(s,v)+h(v)\lt C^{*}\}\)，Dijkstra 必然扩展 \(\{v: d(s,v)\lt C^{*}\}\)。因为 \(h\ge0\)，前者是后者的子集：\(h\) 越接近 \(d^{*}\)，椭圆越扁，扩展越少。\(h\equiv d^{*}\) 时只扩展最优路径。<span class="qed">∎</span></p>
+        </div>
+        <div class="card proof">
+          <div class="label">定理 6 · Weighted A* 有界次优</div>
+          <p>\(f=g+wh\)。目标出队时，最优路径上 OPEN 中最浅的节点 \(u\) 满足 \(g(u)=d(s,u)\)，于是
+          $$C\le f(u)=g(u)+wh(u)\le w\,(g(u)+h(u))\le wC^{*}.$$
+          代价：f 不再单调（见实验台 f 序列图），节点可能需要重开。<span class="qed">∎</span></p>
+        </div>
+      </div>
+    </div>
+    <div class="tabpane" data-pane="exp">
+      <div class="grid2">
+        <div class="card chart-card"><h4>平均扩展节点数（2000 次随机查询）</h4><div class="chart"><canvas id="cP1Exp"></canvas></div></div>
+        <div class="card"><h4>汇总</h4><div class="table-wrap" id="tP1"></div><p class="muted" id="p1Note"></p></div>
+      </div>
+    </div>
+    <div class="tabpane" data-pane="code">
+      <details class="code" data-src="../src/algo/single.rs"><summary><b>src/algo/single.rs</b> — 统一的 best-first（w=0 / 1 / &gt;1）与 BFS</summary><pre><code class="language-rust"></code></pre></details>
+      <details class="code" data-src="../src/astar.rs"><summary><b>src/astar.rs</b> — 生产用高性能 A*（可复用工作区、代际标记）</summary><pre><code class="language-rust"></code></pre></details>
+      <details class="code" data-src="../src/graph.rs"><summary><b>src/graph.rs</b> — 通用数据接口层（CSR + GraphView trait）</summary><pre><code class="language-rust"></code></pre></details>
+    </div>
+  </div>
+  <div class="zoo-slot"></div>
+</section>
+
+<!-- ============================ P2 ============================ -->
+<section id="p2" class="algo" style="--lc:var(--series-1)">
+  <div class="sec-head"><span class="chip">L2 路径搜索</span><span class="q">环境变化时如何重规划</span><span class="cls">类别 2 · 增量 / 动态搜索</span></div>
+  <h2>动态最短路：D* Lite 的局部修复</h2>
+  <p class="lead">问题没变（仍是最短路），变的是<b>边权会在执行过程中改变</b>。新增的优化目标是：每次变化后，用尽量少的计算恢复最优。D* Lite 从终点反向搜索，把上一次的搜索结果当作“缓存”，只修复受影响的节点。</p>
+  <div class="spec" data-specs="dstar"></div>
+
+  <div class="lab">
+    <div class="lab-head"><span class="lab-tag">实验台</span>机器人沿当前最优路径行驶；<b>点击地图上的任意通道将其封闭</b>，对比 D* Lite（增量）与 A*（从头）各扩展了哪些节点</div>
+    <div class="controls"><button id="p2Go" class="primary">▶ 行驶</button><button id="p2Block">封闭前方第 2 条边</button><button id="p2Reset">重置</button><span class="muted stat" id="p2Stat"></span></div>
+    <div class="lab-grid">
+      <div class="mapbox"><svg id="mapP2"></svg>
+        <div class="legend overlay"><span><i class="dot" style="background:var(--series-1)"></i>D* Lite 本次扩展</span><span><i class="dot ring" style="border-color:var(--series-2)"></i>A* 从头扩展</span><span><i style="background:var(--series-3)"></i>当前路径</span><span><i style="background:var(--critical)"></i>封闭</span></div></div>
+      <div class="side-panel">
+        <div class="label">本次重规划</div>
+        <div class="kv" id="p2KV"></div>
+        <div class="label" style="margin-top:12px">逐次事件扩展节点数</div>
+        <div class="chart mini2"><canvas id="cP2Live"></canvas></div>
+        <p class="muted">D* Lite 的第 0 次是初始规划（从终点反向的完整搜索），之后每次只修复 \(g\ne\text{rhs}\) 的节点。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <div class="tabbar"><button data-tab="proof" class="on">数学与证明</button><button data-tab="exp">批量实验（Rust）</button><button data-tab="code">Rust 代码</button></div>
+    <div class="tabpane on" data-pane="proof">
+      <div class="grid2">
+        <div class="card proof">
+          <div class="label">核心不变量</div>
+          <p>为每个节点维护 \(g(u)\) 与单步前瞻
+          $$\text{rhs}(u)=\min_{(u,v)\in E}\big(c_{uv}+g(v)\big),\qquad \text{rhs}(\text{goal})=0.$$
+          \(g=\text{rhs}\) 称<b>局部一致</b>。队列只存不一致节点，键 \(k(u)=\big(\min(g,\text{rhs})+h(s_k,u)+k_m,\ \min(g,\text{rhs})\big)\)。</p>
+        </div>
+        <div class="card proof">
+          <div class="label">定理 7 · 正确性与增量性（Koenig &amp; Likhachev 2002）</div>
+          <p><code>ComputeShortestPath</code> 返回时 \(\text{rhs}(s_k)=g(s_k)=d^{*}(s_k)\)，沿 \(\arg\min_v c_{uv}+g(v)\) 前进即最优。机器人移动后，\(k_m \mathrel{+}= h(s_{\text{last}},s_k)\) 统一补偿启发式偏移，避免重排队列。边 \((u,v)\) 变化只让 \(u\) 不一致，所以只需重新扩展受影响区域。<span class="qed">∎</span></p>
+        </div>
+      </div>
+    </div>
+    <div class="tabpane" data-pane="exp">
+      <div class="grid2">
+        <div class="card chart-card"><h4>每次事件的平均扩展节点数（60 个场景）</h4><div class="chart"><canvas id="cP2"></canvas></div></div>
+        <div class="card"><h4>结论</h4><div id="p2Summary"></div></div>
+      </div>
+    </div>
+    <div class="tabpane" data-pane="code"><details class="code" open data-src="../src/algo/dynamic.rs"><summary><b>src/algo/dynamic.rs</b> — D* Lite 与重规划场景</summary><pre><code class="language-rust"></code></pre></details></div>
+  </div>
+</section>
+
+<!-- ============================ P3 ============================ -->
+<section id="p3" class="algo" style="--lc:var(--series-3)">
+  <div class="sec-head"><span class="chip">L3 多机器人协调</span><span class="q">如何消除冲突</span><span class="cls">类别 3 优先级规划 · 类别 4 联合搜索</span></div>
+  <h2>MAPF：预约基线、优先级规划 PP 与冲突搜索 CBS</h2>
+  <p class="lead">从单车到多车，问题的本质变了：每台车各自最短，合在一起却会撞车或死锁。决策变量从“路径”变成“<b>时空路径</b>”，约束里多了车与车之间的<b>耦合</b>，复杂度从多项式跳到 NP-hard。三种方法代表三种处理耦合的态度：执行时躲避、按顺序消解、联合搜索。</p>
+  <div class="spec" data-specs="reserve,pp,cbs"></div>
+  <div class="card defbox">
+    <div class="label">问题定义（离散时间、拓扑图）</div>
+    <p>\(N\) 台机器人，时空路径 \(\pi_i:\{0,1,\dots\}\to V\)，每步沿出边移动或原地等待，到达后停在终点。<b>无冲突</b>：对所有 \(i\ne j,\ t\)</p>
+    $$\underbrace{\pi_i(t)\ne\pi_j(t)}_{\text{顶点冲突}}\qquad\underbrace{\neg\big(\pi_i(t)=\pi_j(t{+}1)\wedge\pi_i(t{+}1)=\pi_j(t)\big)}_{\text{对穿 / 边冲突}}$$
+    <p>目标 \(\text{SOC}=\sum_i T_i\)（或 makespan \(\max_i T_i\)）。下界 \(\text{LB}=\sum_i d_{\text{hop}}(s_i,g_i)\)（忽略他车）。</p>
+  </div>
+
+  <div class="lab">
+    <div class="lab-head"><span class="lab-tag">实验台</span>生成随机实例（最大强连通分量内），在浏览器里实时运行三种求解器；点击约束树节点查看 CBS 的中间状态</div>
+    <div class="controls">
+      <label class="inline">机器人数 <input type="range" id="p3N" min="2" max="24" value="8" style="width:120px"><b class="stat" id="p3NV">8</b></label>
+      <label class="inline">种子 <input type="number" id="p3Seed" value="5" min="1" style="width:64px"></label>
+      <button id="p3Run" class="primary">求解</button><button id="p3Ex">载入 Rust 示例（12 台）</button>
+    </div>
+    <div class="table-wrap card flush" id="p3Res"></div>
+    <div class="controls" id="p3Algos"></div>
+    <div class="controls player"><button id="p3Play" class="primary">▶ 播放</button><input type="range" id="p3Slider" min="0" max="10" value="0" step="0.05"><span class="muted stat" id="p3Info"></span></div>
+    <div class="lab-grid">
+      <div class="mapbox"><svg id="mapP3"></svg>
+        <div class="legend overlay"><span><i class="dot" style="background:var(--series-1)"></i>行驶中</span><span><i class="dot" style="background:var(--series-3)"></i>已到达</span><span><i class="dot ring" style="border-color:var(--critical)"></i>冲突</span><span>□ 终点</span></div></div>
+      <div class="side-panel">
+        <div id="p3Side"></div>
+      </div>
+    </div>
+    <div id="p3TreeWrap"><h4>CBS 约束树（高层搜索）</h4><p class="muted">每个节点 = 一组约束 + 满足约束的各车最优路径；数字是 SOC。按 SOC 最小优先展开；发现冲突就分裂成两个分支。点击节点查看它的路径与冲突。</p>
+      <div class="tree-box"><svg id="p3Tree"></svg></div></div>
+  </div>
+
+  <div class="tabs">
+    <div class="tabbar"><button data-tab="proof" class="on">数学与证明</button><button data-tab="exp">密度扫描（Rust）</button><button data-tab="code">Rust 代码</button></div>
+    <div class="tabpane on" data-pane="proof">
+      <div class="grid2">
+        <div class="card proof">
+          <div class="label">命题 8 · PP 不完备</div>
+          <p><i>反例.</i> 走廊 \(a\!-\!b\!-\!c\)，\(b\) 另接支点 \(d\)。车 1：\(a\to c\)，车 2：\(c\to a\)。车 1 优先时直接走 \(a,b,c\) 并停在 \(c\)；车 2 要到 \(a\) 必须经过 \(b\)，只能在 \(t=1\) 进入 \(b\)，而此时车 1 也在 \(b\) ⇒ 车 2 无解。但联合解存在：车 2 先躲进 \(d\)。失败来自<b>顺序固定后不可回溯</b>。<span class="qed">∎</span></p>
+        </div>
+        <div class="card proof">
+          <div class="label">定理 9 · CBS 返回 SOC 最优解（Sharon et al. 2015）</div>
+          <p>(i) <b>分裂完备</b>：任何无冲突解不可能让 \(a,b\) 同时在 \((v,t)\)，至少满足一个子节点 ⇒ 不丢解。(ii) <b>代价单调</b>：子节点只增加约束，低层最优 ⇒ 节点代价是子树中所有解的下界。(iii) 高层 best-first，第一个无冲突节点代价 ≤ 所有未展开节点的下界 ⇒ 最优。<span class="qed">∎</span></p>
+        </div>
+      </div>
+      <div class="card proof">
+        <div class="label">复杂度与权衡</div>
+        <p>MAPF（SOC / makespan 最优）NP-hard（Yu &amp; LaValle 2013）。PP 是 \(N\) 次多项式时空 A*（状态 \((v,t)\)，\(|V|\cdot T_{\max}\)）；CBS 高层节点数最坏随冲突数指数增长。<b>随密度增加，CBS 先在时间上崩溃，PP 后在完备性上崩溃</b>——实验台里把机器人数调到 12 以上就能看到 CBS 撞上节点上限。</p>
+      </div>
+    </div>
+    <div class="tabpane" data-pane="exp">
+      <div class="grid2">
+        <div class="card chart-card"><h4>成功率（%）· 每档 10 个实例，CBS 限时 1.5 s</h4><div class="chart"><canvas id="cP3Succ"></canvas></div></div>
+        <div class="card chart-card"><h4>SOC / 下界（仅成功实例）</h4><div class="chart"><canvas id="cP3Soc"></canvas></div></div>
+      </div>
+      <div class="grid2">
+        <div class="card chart-card"><h4>平均运行时间（ms，对数轴）</h4><div class="chart"><canvas id="cP3Ms"></canvas></div></div>
+        <div class="card chart-card"><h4>独立规划的冲突数（耦合强度）</h4><div class="chart"><canvas id="cP3Conf"></canvas></div></div>
+      </div>
+      <details class="card" style="padding:10px 14px"><summary class="muted" style="cursor:pointer">表格视图</summary><div class="table-wrap" id="tP3"></div></details>
+    </div>
+    <div class="tabpane" data-pane="code">
+      <details class="code" data-src="../src/mapf/st_astar.rs"><summary><b>src/mapf/st_astar.rs</b> — 时空 A*（Reserv trait 接入不同约束源）</summary><pre><code class="language-rust"></code></pre></details>
+      <details class="code" data-src="../src/mapf/pp.rs"><summary><b>src/mapf/pp.rs</b> — 优先级规划 + 预约表</summary><pre><code class="language-rust"></code></pre></details>
+      <details class="code" data-src="../src/mapf/cbs.rs"><summary><b>src/mapf/cbs.rs</b> — CBS</summary><pre><code class="language-rust"></code></pre></details>
+      <details class="code" data-src="../src/mapf/reservation.rs"><summary><b>src/mapf/reservation.rs</b> — 独立最短路 + 节点预约 / 绕行</summary><pre><code class="language-rust"></code></pre></details>
+    </div>
+  </div>
+  <div class="zoo-slot"></div>
+</section>
+
+<!-- ============================ P4 ============================ -->
+<section id="p4" class="algo" style="--lc:var(--series-3)">
+  <div class="sec-head"><span class="chip">L3 多机器人协调</span><span class="q">任务不断到来时如何持续运行</span><span class="cls">滚动时域</span></div>
+  <h2>持续 MAPF（Lifelong）：预约 vs 滚动时域 RHCR</h2>
+  <p class="lead">车辆到达目标后立刻领取新任务。目标从“一次性 SOC 最小”变成<b>长期吞吐量最大</b>，问题变成在线问题：不再有“最优解”，只有“好策略”。RHCR 每 \(h\) 步用窗口 \(w\) 的 PP 重规划，只保证窗口内无冲突。</p>
+  <div class="spec" data-specs="rhcr"></div>
+  <div class="lab">
+    <div class="lab-head"><span class="lab-tag">回放</span>RHCR · 32 台 · 前 200 步（Rust 仿真）。热力层显示累计车流，右侧曲线与时间轴同步</div>
+    <div class="controls player"><button id="p4Play" class="primary">▶ 播放</button><input type="range" id="p4Slider" min="0" max="199" value="0" step="0.05"><span class="muted stat" id="p4Info"></span>
+      <label class="inline"><input type="checkbox" id="p4Heat" checked> 车流热力</label><label class="inline"><input type="checkbox" id="p4Trail" checked> 轨迹尾迹</label></div>
+    <div class="lab-grid">
+      <div class="mapbox"><svg id="mapP4"></svg></div>
+      <div class="side-panel"><div class="label">累计完成任务（32 台）</div><div class="chart mini2"><canvas id="cP4Cum"></canvas></div>
+        <div class="kv" id="p4KV"></div></div>
+    </div>
+  </div>
+  <div class="tabs">
+    <div class="tabbar"><button data-tab="proof" class="on">数学与证明</button><button data-tab="exp">规模扫描（Rust）</button><button data-tab="code">Rust 代码</button></div>
+    <div class="tabpane on" data-pane="proof">
+      <div class="card defbox"><div class="label">问题定义</div>
+        $$\Theta=\frac{1}{T}\#\{\text{在 }[0,T)\text{ 内完成的任务}\}.$$</div>
+      <div class="card proof">
+        <div class="label">命题 10 · RHCR 执行安全</div>
+        <p>每轮只执行前 \(h\le w\) 步，这 \(h\) 步上所有车的路径已在预约表中两两无冲突；规划失败时，失败车提到最高优先级重试，仍失败则全体原地等待一轮（当前位置两两不同，等待本身无冲突）。由归纳法，任意时刻不发生碰撞。但窗口截断使问题<b>短视</b>：不保证无活锁，也不保证吞吐最优。<span class="qed">∎</span></p>
+      </div>
+    </div>
+    <div class="tabpane" data-pane="exp">
+      <div class="grid2">
+        <div class="card chart-card"><h4>吞吐量（任务/步）vs 机器人数（400 步 × 3 种子）</h4><div class="chart"><canvas id="cP4Th"></canvas></div></div>
+        <div class="card" id="p4Summary"></div>
+      </div>
+    </div>
+    <div class="tabpane" data-pane="code"><details class="code" open data-src="../src/mapf/lifelong.rs"><summary><b>src/mapf/lifelong.rs</b> — Lifelong 仿真与 RHCR</summary><pre><code class="language-rust"></code></pre></details></div>
+  </div>
+</section>
+
+<!-- ============================ P5 ============================ -->
+<section id="p5" class="algo" style="--lc:var(--series-4)">
+  <div class="sec-head"><span class="chip">L4 组合优化</span><span class="q">如何搜索高质量解</span><span class="cls">类别 5 数学优化 · 元启发式</span></div>
+  <h2>任务指派：精确方法、贪心与元启发式</h2>
+  <p class="lead">MAPD（取送货）先要决定“哪台车去哪个任务”，再交给 L3 规划路径。指派问题有一个罕见的好性质——<b>全单模</b>，LP 松弛的解天然是整数，因此存在多项式精确算法。这让它成为一把“标尺”：可以直接量出贪心和模拟退火离最优有多远。完整的时空 MAPF 也能写成 ILP，但没有这个性质。</p>
+  <div class="spec" data-specs="ilp,hungarian,greedy,sa"></div>
+
+  <div class="lab">
+    <div class="lab-head"><span class="lab-tag">实验台</span>随机生成 N 台车与 N 个任务，代价 = 图上最短路距离；对比三种方法，悬停矩阵单元查看对偶变量</div>
+    <div class="controls">
+      <label class="inline">N <input type="range" id="p5N" min="3" max="40" value="10" style="width:120px"><b class="stat" id="p5NV">10</b></label>
+      <label class="inline">种子 <input type="number" id="p5Seed" value="3" min="1" style="width:64px"></label>
+      <label class="inline">SA 迭代 <select id="p5Iter"><option value="50">50·N</option><option value="300" selected>300·N</option><option value="2000">2000·N</option></select></label>
+      <button id="p5Run" class="primary">生成并求解</button><button id="p5SA">▶ 播放 SA 过程</button>
+    </div>
+    <div class="tiles compact" id="p5Tiles"></div>
+    <div class="controls" id="p5Show"></div>
+    <div class="lab-grid">
+      <div class="mapbox"><svg id="mapP5"></svg>
+        <div class="legend overlay"><span><i class="dot" style="background:var(--series-1)"></i>机器人</span><span><i class="dot sq" style="background:var(--series-2)"></i>任务</span><span><i style="background:var(--text-secondary)"></i>与最优相同</span><span><i class="dash" style="color:var(--critical)"></i>与最优不同</span></div></div>
+      <div class="side-panel"><div class="label">代价矩阵与对偶证书</div><div class="matrix-box"><canvas id="p5Mat"></canvas></div>
+        <p class="muted" id="p5MatNote">行 = 机器人，列 = 任务，颜色 = 代价 \(c_{ij}\)（深 = 远）；方框 = 所选方法的指派（红 = 非最优）；绿点 = 紧边 \(u_i+v_j=c_{ij}\)。最优指派只用紧边，且 \(\sum u+\sum v=\) 总代价。</p></div>
+    </div>
+    <h4>模拟退火的收敛过程</h4>
+    <div class="grid2">
+      <div class="card chart-card"><div class="chart"><canvas id="cP5SA"></canvas></div></div>
+      <div class="card chart-card"><div class="chart"><canvas id="cP5T"></canvas></div></div>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <div class="tabbar"><button data-tab="proof" class="on">数学与证明</button><button data-tab="exp">批量实验（Rust）</button><button data-tab="code">Rust 代码</button></div>
+    <div class="tabpane on" data-pane="proof">
+      <div class="card defbox">
+        <div class="label">MAPF 的时间扩展网络 ILP</div>
+        <p>\(x_{i,e,t}\in\{0,1\}\)：机器人 \(i\) 在 \(t\to t{+}1\) 使用时空弧 \(e=(u,v)\)（含等待弧 \(u\to u\)）。</p>
+        $$\min\sum_{i,t}\sum_{e\notin\text{wait}(g_i)} x_{i,e,t}\quad\text{s.t.}\quad
+        \underbrace{\sum_{e\in\delta^+(v)}x_{i,e,t+1}=\sum_{e\in\delta^-(v)}x_{i,e,t}}_{\text{流守恒}},\ \
+        \underbrace{\sum_i\sum_{e\in\delta^-(v)}x_{i,e,t}\le1}_{\text{顶点容量}},\ \
+        \underbrace{\sum_i \big(x_{i,(u,v),t}+x_{i,(v,u),t}\big)\le1}_{\text{禁止对穿}}$$
+        <p>单车时这是时间扩展图上的最短路（单商品流），LP 解即整数解。多车时耦合的容量约束破坏全单模性 ⇒ 多商品整数流 ⇒ NP-hard。</p>
+      </div>
+      <div class="grid2">
+        <div class="card proof">
+          <div class="label">定理 11 · 指派问题：LP 松弛即整数最优，匈牙利给出对偶证书</div>
+          <p>$$\min\sum_{i,j}c_{ij}x_{ij}\ \ \text{s.t.}\ \sum_j x_{ij}=1,\ \sum_i x_{ij}=1,\ x\ge0$$
+          约束矩阵是二部图关联矩阵 ⇒ <b>全单模</b> ⇒ 多面体顶点都是整数（Birkhoff–von Neumann）。对偶 \(\max\sum_i u_i+\sum_j v_j\ \text{s.t.}\ u_i+v_j\le c_{ij}\)。匈牙利算法始终保持对偶可行，只沿紧边增广；结束时互补松弛成立 ⇒ primal = dual ⇒ 最优。<span class="qed">∎</span></p>
+        </div>
+        <div class="card proof">
+          <div class="label">定理 12 · SA 的收敛性与代价（Hajek 1988）</div>
+          <p>对数降温 \(T_k=c/\log(k+1)\)、\(c\) 不小于最大势垒深度时，SA 以概率 1 收敛到全局最优；但这慢到不可用。工程上用几何降温 \(T_{k+1}=\alpha T_k\)，<b>没有最优保证</b>。指派问题存在多项式精确算法，在它上面用元启发式是“用错了层”的反例；SA 的价值在于目标非线性或约束复杂、精确方法失效的问题。<span class="qed">∎</span></p>
+        </div>
+      </div>
+      <div class="grid3">
+        <div class="card"><div class="label">SA 模拟退火</div><p>邻域：交换两车的任务；Metropolis 准则接受劣解。</p><span class="pill impl">已实现</span></div>
+        <div class="card"><div class="label">ACO 蚁群</div><p>按信息素概率构造路径，适合 VRP；“信息素”与 L5 拥堵价格是同类正反馈机制。</p><span class="pill">定位说明</span></div>
+        <div class="card"><div class="label">NSGA-II</div><p>非支配排序 + 拥挤度，近似 L1 的帕累托前沿；适合目标多、不可分解的问题。</p><span class="pill">定位说明</span></div>
+      </div>
+    </div>
+    <div class="tabpane" data-pane="exp">
+      <div class="grid2">
+        <div class="card chart-card"><h4>贪心相对最优的代价增加（%）</h4><div class="chart"><canvas id="cP5"></canvas></div></div>
+        <div class="card chart-card"><h4>SA 相对最优的差距（%，每档 10 个实例）</h4><div class="chart"><canvas id="cSaGap"></canvas></div></div>
+      </div>
+      <div class="card"><h4>MAPD：分配 → PP 执行（16 台）</h4><div id="p5Mapd" class="table-wrap"></div></div>
+    </div>
+    <div class="tabpane" data-pane="code">
+      <details class="code" data-src="../src/opt/assign.rs"><summary><b>src/opt/assign.rs</b> — 匈牙利算法（Kuhn–Munkres，O(n³)）+ 贪心</summary><pre><code class="language-rust"></code></pre></details>
+      <details class="code" data-src="../src/opt/sa.rs"><summary><b>src/opt/sa.rs</b> — 模拟退火</summary><pre><code class="language-rust"></code></pre></details>
+    </div>
+  </div>
+  <div class="zoo-slot"></div>
+</section>
+
+<!-- ============================ P6 ============================ -->
+<section id="p6" class="algo" style="--lc:var(--series-2)">
+  <div class="sec-head"><span class="chip">L5 长期动态决策</span><span class="q">如何在不确定中做序贯决策</span><span class="cls">类别 6 · 强化学习</span></div>
+  <h2>MDP 视角：最短路就是确定性 MDP</h2>
+  <p class="lead">把节点看成状态、出边看成动作、边代价看成负奖励，最短路就是一个确定性 MDP，Bellman 方程就是 Dijkstra / Bellman-Ford 求解的那个方程。RL 的意义在于：当转移随机（拥堵、他车行为）或代价需要从交互中学习时，同一套方程依然成立。</p>
+  <div class="spec" data-specs="vi,qlearn"></div>
+  <div class="card defbox">
+    <div class="label">Bellman 最优方程</div>
+    $$V^{*}(s)=\min_{e=(s,s')}\big[c_e+V^{*}(s')\big],\quad V^{*}(\text{goal})=0\qquad\Longleftrightarrow\qquad d^{*}(s)=\min_{e=(s,s')}\big[c_e+d^{*}(s')\big].$$
+  </div>
+  <div class="lab">
+    <div class="lab-head"><span class="lab-tag">实验台 A</span>值迭代：点击地图选择终点，拖动轮数 \(k\)，看“已知代价的波前”从终点向外传播；悬停节点查看 Bellman 备份的展开式</div>
+    <div class="controls player"><button id="p6Play" class="primary">▶ 播放</button><input type="range" id="p6K" min="0" max="10" value="0"><span class="muted stat" id="p6KInfo"></span></div>
+    <div class="lab-grid">
+      <div class="mapbox"><svg id="mapP6"></svg>
+        <div class="legend overlay"><span><i style="background:linear-gradient(90deg,var(--seq-0),var(--seq-1));width:50px;height:8px"></i>V 近 → 远</span><span><i class="dot ring" style="border-color:var(--series-2)"></i>本轮更新</span><span><i class="dot" style="background:var(--node);opacity:.4"></i>V = ∞</span></div></div>
+      <div class="side-panel"><div class="label">Bellman 备份（悬停节点）</div><div id="p6Bell" class="bell"><p class="muted">把鼠标移到地图节点上。</p></div>
+        <div class="label" style="margin-top:12px">已收敛的状态比例</div><div class="chart mini"><canvas id="cP6Conv"></canvas></div></div>
+    </div>
+  </div>
+  <div class="lab">
+    <div class="lab-head"><span class="lab-tag">实验台 B</span>Q-learning：不知道地图，只靠试错学习同一个 \(V^{*}\)；点击地图选择一个起点查看当前贪心策略</div>
+    <div class="controls">
+      <label class="inline">\(\alpha\) <select id="p6A"><option>0.1</option><option selected>0.3</option><option>0.7</option><option>1</option></select></label>
+      <label class="inline">\(\varepsilon\) <select id="p6E"><option>0.05</option><option selected>0.2</option><option>0.5</option></select></label>
+      <button id="p6Train" class="primary">▶ 训练</button><button id="p6QReset">重置</button><span class="muted stat" id="p6QInfo"></span>
+    </div>
+    <div class="lab-grid">
+      <div class="mapbox"><svg id="mapP6Q"></svg>
+        <div class="legend overlay"><span><i style="background:linear-gradient(90deg,var(--seq-0),var(--seq-1));width:50px;height:8px"></i>学到的 V</span><span><i class="dot" style="background:var(--node);opacity:.4"></i>未学到</span><span><i style="background:var(--series-2)"></i>贪心策略路径</span></div></div>
+      <div class="side-panel"><div class="label">值函数相对误差 \(\overline{|V-V^{*}|/V^{*}}\)</div><div class="chart mini2"><canvas id="cP6Q"></canvas></div>
+        <p class="muted">乐观初始化 \(Q=0\) 驱动探索；误差曲线下降到 0 附近即 \(Q\to Q^{*}\)。</p></div>
+    </div>
+  </div>
+  <div class="tabs">
+    <div class="tabbar"><button data-tab="proof" class="on">数学与证明</button><button data-tab="exp">批量实验（Rust）</button><button data-tab="code">Rust 代码</button></div>
+    <div class="tabpane on" data-pane="proof">
+      <div class="grid2">
+        <div class="card proof">
+          <div class="label">定理 13 · 值迭代在 \(L\) 轮内精确收敛</div>
+          <p>\(V_0(\text{goal})=0\)，其余 \(+\infty\)，同步迭代 \(V_{k+1}=\mathcal T V_k\)。归纳：\(V_k(s)\) = “至多 \(k\) 条边”的最短路长度。最短路是简单路径，跳数 \(\le L\)，所以 \(k\ge L\) 时 \(V_k=d^{*}\)（即 Bellman-Ford）。实验台 A 的波前就是“至多 \(k\) 跳可达”的集合。<span class="qed">∎</span></p>
+        </div>
+        <div class="card proof">
+          <div class="label">定理 14 · Q-learning 收敛（Watkins &amp; Dayan 1992）</div>
+          <p>若每个 \((s,e)\) 被无限次访问，且 \(\sum_t\alpha_t=\infty\)、\(\sum_t\alpha_t^2\lt\infty\)，则 \(Q\to Q^{*}\) 以概率 1 成立。思路：Bellman 算子在加权最大范数下是压缩映射（所有正常策略都会终止），再结合随机逼近理论。确定性环境下 \(\alpha=1\) 退化为异步值迭代。<span class="qed">∎</span></p>
+        </div>
+      </div>
+    </div>
+    <div class="tabpane" data-pane="exp">
+      <div class="grid2">
+        <div class="card chart-card"><h4>Q-learning：贪心策略到达率（%）</h4><div class="chart"><canvas id="cP6Succ"></canvas></div></div>
+        <div class="card chart-card"><h4>Q-learning：值函数平均相对误差</h4><div class="chart"><canvas id="cP6Err"></canvas></div></div>
+      </div>
+    </div>
+    <div class="tabpane" data-pane="code"><details class="code" open data-src="../src/rl/qlearn.rs"><summary><b>src/rl/qlearn.rs</b> — Q-learning 与值迭代</summary><pre><code class="language-rust"></code></pre></details></div>
+  </div>
+</section>
+
+<!-- ============================ RL WHEN ============================ -->
+<section id="rlwhen" class="algo" style="--lc:var(--series-2)">
+  <div class="sec-head"><span class="chip">L5 长期动态决策</span><span class="q">强化学习什么时候值得用</span><span class="cls">类别 6 · 强化学习</span></div>
+  <h2>RL 的适用范围与优势：当规划器的“模型”不对的时候</h2>
+  <p class="lead">上一节里，地图已知、代价确定、转移确定，RL 只是在用几百万次试错慢慢重新推出 Dijkstra 一微秒就能算出的答案。这时用 RL 没有意义。RL 的价值出现在<b>规划器的前提被打破</b>时：转移是随机的、代价看不到或与地图不符、环境在变。下面在同一张图上逐一打破这些前提，测出 RL 相对“每步重规划 A*”的实际收益，以及代价（样本量）。</p>
+
+  <h3>适用条件：先看前提，再选方法</h3>
+  <div class="card table-wrap flush"><table class="rl-matrix">
+    <thead><tr><th>环境特征</th><th>A* / D* Lite（规划）</th><th>值迭代 / 策略迭代（有模型 DP）</th><th>Q-learning / SARSA（无模型 RL）</th><th>Dyna-Q（学模型再规划）</th></tr></thead>
+    <tbody>
+      <tr><td>地图与代价已知、转移确定</td><td class="y">✓ 首选：精确、µs 级</td><td class="m">可用，但没必要</td><td class="n">✗ 浪费样本</td><td class="n">✗ 没必要</td></tr>
+      <tr><td>转移随机（打滑、被挤、排队），概率已知</td><td class="m">次优：看不到风险</td><td class="y">✓ 首选：期望最优</td><td class="m">可用（无需概率）</td><td class="m">可用</td></tr>
+      <tr><td>代价 / 拥堵看不到或与地图不符</td><td class="n">✗ 按错的模型走</td><td class="n">✗ 没有模型</td><td class="y">✓ 从经验中学到真实代价</td><td class="y">✓ 样本效率更高</td></tr>
+      <tr><td>环境非平稳（拥堵区域在变）</td><td class="m">需人工更新代价</td><td class="n">✗ 模型过时</td><td class="y">✓ 常数学习率持续适应</td><td class="m">旧模型会误导，需遗忘</td></tr>
+      <tr><td>同一任务反复求解、单步决策必须极快</td><td class="m">每步一次搜索</td><td class="y">✓ 预先算好策略</td><td class="y">✓ 查表 O(Δ)</td><td class="y">✓ 查表</td></tr>
+      <tr><td>需要硬安全 / 可证明保证</td><td class="y">✓</td><td class="y">✓（模型正确时）</td><td class="n">✗ 训练中会犯错</td><td class="n">✗</td></tr>
+      <tr><td>状态巨大（多车联合 \(|V|^N\)）</td><td class="m">分解后可用</td><td class="n">✗ 不可枚举</td><td class="m">需函数逼近（无保证）</td><td class="m">同左</td></tr>
+    </tbody></table></div>
+
+  <h3>实验台：打滑的通道（浏览器内实时求解 MDP）</h3>
+  <div class="lab">
+    <div class="lab-head"><span class="lab-tag">实验台</span>橙色 = 危险通道（地面湿滑 / 常被他车挤占）：沿它行驶时以概率 \(p\) 被随机送到当前节点的另一个出口。比较“每步重规划 A*”和“值迭代算出的 MDP 最优策略”。</div>
+    <div class="controls"><label class="inline">打滑概率 \(p\) <input type="range" id="rlP" min="0" max="60" value="40" style="width:180px"><b class="stat" id="rlPV"></b></label><span class="muted">点击地图任意节点作为起点</span></div>
+    <div class="lab-grid">
+      <div class="mapbox"><svg id="mapRL"></svg>
+        <div class="legend overlay"><span><i style="background:var(--series-4)"></i>危险通道</span><span><i class="dot" style="background:var(--seq-1)"></i>重规划吃亏的节点（越大越亏）</span><span><i style="background:var(--series-1)"></i>重规划 A* 的意图路径</span><span><i style="background:var(--series-3)"></i>MDP 最优策略</span></div></div>
+      <div class="side-panel"><div class="label">本次求解</div><div class="kv" id="rlKV"></div>
+        <p class="muted" style="margin-top:10px">A* 只看“这条路有多长”，MDP 策略还看“万一滑出去会被送到哪里、从那里回来要多久”。所以它会在死胡同和单向通道附近主动绕开危险边。\(p=0\) 时两者完全相同。</p></div>
+    </div>
+  </div>
+
+  <h3>四类优势，各自的实测（Rust，<code>src/rl/more.rs</code>）</h3>
+  <div class="grid2">
+    <div class="card chart-card"><h4>① 随机转移：期望代价 vs 打滑概率</h4><div class="chart"><canvas id="cRslip"></canvas></div>
+      <p class="muted">重规划 A* 的损失随 \(p\) 线性增长（\(p=0.5\) 时差 9%）。用“风险修正代价”的工程技巧能补回大部分，但前提是你知道 \(p\)。Q-learning 不需要知道 \(p\)，但要 2 万回合。</p></div>
+    <div class="card chart-card"><h4>② 模型不符：隐藏拥堵倍数</h4><div class="chart"><canvas id="cRmis"></canvas></div>
+      <p class="muted">拥堵只发生在介数前 10% 的边上，地图里看不到。按地图规划的损失随拥堵倍数增长到 30%；Q-learning 从经验中学到真实代价，始终在最优的 0.1% 以内。</p></div>
+    <div class="card chart-card"><h4>③ 代价：样本效率（拥堵 ×3）</h4><div class="chart"><canvas id="cRlearn"></canvas></div>
+      <p class="muted">无模型方法（Q-learning、SARSA）要几十万步交互才能覆盖大部分状态；Dyna-Q 把每次经验存成模型、反复“回放”，达到全部状态可达所需的真实交互少近一个数量级。</p></div>
+    <div class="card chart-card"><h4>④ 非平稳：拥堵区域突然改变</h4><div class="chart"><canvas id="cRns"></canvas></div>
+      <p class="muted">第 2000 回合拥堵挪到另一批边。继续用旧拥堵模型规划会差 84%，比完全不考虑拥堵还糟。持续学习的 Q-learning 切换后先差约 3%，随后逐步降到约 1%。</p></div>
+  </div>
+  <div class="tiles" id="rlTiles"></div>
+  <div class="card warnbox"><div class="label">结论：RL 不是更强的规划器，而是规划器模型的替代品</div>
+    <ul class="tight">
+      <li><b>用 RL 的理由</b>：模型未知、有偏、随机或会变，并且能低成本地反复试错（仿真器、重复任务）。</li>
+      <li><b>不用 RL 的理由</b>：模型已知且确定（A* 1 µs 即精确）；需要可证明的安全；真实试错昂贵；状态是多车联合空间（表格型 RL 无法枚举）。</li>
+      <li><b>最常见的正确用法</b>：让 RL 学<b>参数</b>（拥堵价格、风险），把安全性留给规划层（L5 混合方法）。决策速度方面，本图 A* 只需约 1 µs，查表的摊销优势只在地图大得多或联合规划时才明显。</li>
+    </ul></div>
+  <div class="zoo-slot"></div>
+</section>
+
+<!-- ============================ P7 ============================ -->
+<section id="p7" class="algo" style="--lc:var(--series-2)">
+  <div class="sec-head"><span class="chip">L5 → L3 跨层</span><span class="q">学习做高层，规划保约束</span><span class="cls">类别 7 · 混合规划</span></div>
+  <h2>学习 + 规划：拥堵价格学习驱动 PP</h2>
+  <p class="lead">纯 RL 难以保证安全，纯规划在高密度下会失败。混合方法把两者放在不同层：<b>学习层只输出参数（边的拥堵价格）</b>，规划层（PP）在这些参数下仍然严格保证无冲突。</p>
+  <div class="spec" data-specs="hybrid"></div>
+  <div class="loop" id="p7Loop">
+    <div class="node">学习层<br><b>拥堵价格 \(p_e\)</b></div><div class="arr">→</div>
+    <div class="node">规划层<br><b>PP，代价 \(1+\lambda p_e\)</b></div><div class="arr">→</div>
+    <div class="node">输出<br><b>无冲突解</b></div><div class="arr">→</div>
+    <div class="node">统计<br><b>边使用量 \(u_e\)</b></div><div class="arr back">↺ \(p\leftarrow(1-\beta)p+\beta u\)</div>
+  </div>
+  <div class="lab">
+    <div class="lab-head"><span class="lab-tag">结果浏览</span>64 台实例上学到的价格（Rust）。拖动阈值只显示最贵的边；右图是同一批边的结构介数——学习层自己“发现”了图论瓶颈</div>
+    <div class="controls"><label class="inline">显示价格最高的 <input type="range" id="p7Top" min="2" max="100" value="25" style="width:140px"><b class="stat" id="p7TopV">25%</b> 的边</label></div>
+    <div class="grid2">
+      <div><div class="label">学到的拥堵价格 \(p_e\)</div><div class="mapbox"><svg id="mapP7"></svg></div></div>
+      <div><div class="label">结构边介数 \(B(e)\)（L6）</div><div class="mapbox"><svg id="mapP7B"></svg></div></div>
+    </div>
+    <div class="grid2">
+      <div class="card chart-card"><h4>价格 vs 介数（每点一条边）</h4><div class="chart"><canvas id="cP7Sc"></canvas></div></div>
+      <div class="card chart-card"><h4>64 台实例：逐轮成功规划的车辆数</h4><div class="chart"><canvas id="cP7Curve"></canvas></div></div>
+    </div>
+  </div>
+  <div class="tabs">
+    <div class="tabbar"><button data-tab="proof" class="on">数学与证明</button><button data-tab="exp">规模扫描（Rust）</button><button data-tab="code">Rust 代码</button></div>
+    <div class="tabpane on" data-pane="proof">
+      <div class="grid2">
+        <div class="card proof">
+          <div class="label">定理 15 · 安全性与学习参数无关</div>
+          <p>对任意 \(p\ge0\)，低层代价 \(1+\lambda p_e\ge1\)，跳数启发式仍可采纳，时空 A* 只在不违反预约表的状态间转移，所以 PP 输出的每条路径都满足顶点与边冲突约束。<b>学到的参数只影响效率，不影响可行性</b>。<span class="qed">∎</span></p>
+        </div>
+        <div class="card warnbox">
+          <div class="label">不保证什么</div>
+          <p>PP 不完备，所以混合方法同样<b>不保证找到解</b>；SOC 也可能略高（为绕开拥堵走更长的路）。学习的作用是把系统推离高冲突区域，提高<b>可解率</b>。对照组“随机重启 PP”使用相同的随机顺序序列但不学习，单独度量学习的增益。</p>
+        </div>
+      </div>
+    </div>
+    <div class="tabpane" data-pane="exp">
+      <div class="card chart-card"><h4>成功率（%）vs 机器人数（每档 8 个实例，20 轮）</h4><div class="chart"><canvas id="cP7Succ"></canvas></div></div>
+    </div>
+    <div class="tabpane" data-pane="code"><details class="code" open data-src="../src/mapf/hybrid.rs"><summary><b>src/mapf/hybrid.rs</b> — 拥堵价格学习 + PP</summary><pre><code class="language-rust"></code></pre></details></div>
+  </div>
+</section>
+
+<!-- ============================ L6 THEORY ============================ -->
+<section id="l6" class="algo" style="--lc:var(--neutral-ref)">
+  <div class="sec-head"><span class="chip">L6 理论分析</span><span class="q">何时可解、何时困难、上限在哪</span></div>
+  <h2>复杂性理论、图论与排队论</h2>
+  <p class="lead">理论层不产出路径，它回答三个“元问题”：每个子问题落在哪个复杂度类（该用精确还是近似）？瓶颈从哪里来（图论）？系统最多能跑多快（排队论）？</p>
+  <div class="spec" data-specs="brandes"></div>
+  <h3>复杂性：每个子问题落在哪个复杂度类</h3>
+  <div class="complexity" id="cxLadder"></div>
+
+  <h3>图论：瓶颈从哪里来</h3>
+  <div class="lab">
+    <div class="lab-head"><span class="lab-tag">交互</span>拖动阈值查看介数最高的边；悬停边查看数值</div>
+    <div class="controls"><label class="inline">显示介数最高的 <input type="range" id="l6Top" min="1" max="100" value="20" style="width:140px"><b class="stat" id="l6TopV">20%</b> 的边</label></div>
+    <div class="mapbox"><svg id="mapL6"></svg></div>
+    <div class="legend"><span><i style="background:linear-gradient(90deg,var(--seq-0),var(--seq-1));width:60px;height:6px"></i>边介数 低 → 高（线越粗越高）</span></div>
+  </div>
+  <div class="grid2">
+    <div class="card defbox">
+      <div class="label">边介数中心性</div>
+      $$B(e)=\frac{1}{|V|(|V|-1)}\sum_{s\ne t}\frac{\sigma_{st}(e)}{\sigma_{st}}$$
+      <p>\(\sigma_{st}\) 为 \(s\to t\) 的最短路条数，\(\sigma_{st}(e)\) 为其中经过 \(e\) 的条数（Brandes，\(O(nm)\)）。均匀随机任务下 \(B(e)\) 就是经过 \(e\) 的期望车流比例：<b>高介数边是冲突的结构性来源</b>。</p>
+    </div>
+    <div class="card proof">
+      <div class="label">发现 · 学到的价格 ≈ 结构介数</div>
+      <p>L5 拥堵学习得到的 \(p_e\) 与 \(B(e)\) 的 Spearman 秩相关为 <b id="spearman">–</b>：学习层自己“发现”了图论能预先算出的瓶颈。推论：(1) 可用 \(B(e)\) 初始化 \(p\) 加速学习；(2) 增益主要来自拓扑结构，对同类布局有望泛化。</p>
+    </div>
+  </div>
+
+  <h3>排队论：吞吐量的上界</h3>
+  <div class="grid2">
+    <div class="card proof">
+      <div class="label">命题 16 · Little 定律给出吞吐上界</div>
+      <p>把每台车看作闭合排队网络中的顾客：系统中始终有 \(N\) 个任务在执行。由 \(L=\Theta W\)，令 \(L=N\)，\(W\) 为任务平均完成时间。每个任务至少需要 \(d_{\text{hop}}\) 步，\(W\ge\mathbb E[d]\)，故
+      $$\Theta\le\Theta_{\max}=\frac{N}{\mathbb E[d]}.$$
+      本图 \(\mathbb E[d]=\) <b id="ed">–</b> 跳。实测 \(\Theta/\Theta_{\max}=\mathbb E[d]/W\) 就是<b>拥堵效率</b>。<span class="qed">∎</span></p>
+      <div class="sliders"><label><span>机器人数 \(N\)</span><input type="range" id="l6N" min="0" max="5" value="2"><b class="stat" id="l6NV"></b></label></div>
+      <div class="kv" id="l6KV"></div>
+    </div>
+    <div class="card chart-card"><h4>RHCR 实测吞吐 vs Little 上界</h4><div class="chart"><canvas id="cL6"></canvas></div></div>
+  </div>
+  <details class="code" data-src="../src/algo/theory.rs"><summary><b>src/algo/theory.rs</b> — Brandes 边介数 + 平均跳距</summary><pre><code class="language-rust"></code></pre></details>
+</section>
+
+<!-- ============================ COMPARE ============================ -->
+<section id="compare">
+  <div class="kicker">Cross-Algorithm View</div>
+  <h2>跨算法全景对比</h2>
+  <p class="lead">把所有算法放进同一组坐标里：<b>保证有多强、能扛多大规模、多快、多好</b>。注意只在同一问题模型内比较数值（单车搜索、多车协调、指派各自成组）。</p>
+
+  <h3>1 · 总表</h3>
+  <div class="controls" id="cmpFilter"></div>
+  <div class="card table-wrap flush"><table id="cmpTable" class="sortable"></table></div>
+
+  <h3>2 · 保证 × 可扩展性（多车协调，本图实测）</h3>
+  <div class="grid2">
+    <div class="card chart-card"><div class="chart tall"><canvas id="cQuad"></canvas></div></div>
+    <div class="card"><div class="label">读图</div>
+      <p>横轴：成功率 ≥ 80% 的最大机器人数（Rust 密度扫描）；纵轴：可证明的保证等级。<b>最优</b>（CBS）与规模不可兼得，这正是 MAPF NP-hard 的工程体现。最好的折中是<b>有界次优</b>：ECBS 放宽到 1.5 倍以内，就能从 12 台扩展到 64 台，而且自带下界证书。LaCAM 保住完备性但放弃质量；学习 + PP 牺牲完备性换规模，安全由规划层守住。</p>
+      <div class="glevels" id="gLevels"></div><p class="muted">各等级的含义与区别见 <a href="#guarantee">保证阶梯</a>；规模分界见 <a href="#regime">方法相图</a>。</p></div>
+  </div>
+
+  <h3>3 · 质量 × 时间（同一问题内）</h3>
+  <div class="grid3">
+    <div class="card chart-card"><h4>单车最短路：搜索量 × 最优率</h4><div class="chart"><canvas id="cQT1"></canvas></div></div>
+    <div class="card chart-card"><h4>MAPF（N = 8，10 个实例）</h4><div class="chart"><canvas id="cQT2"></canvas></div></div>
+    <div class="card chart-card"><h4>指派（N = 40，浏览器实测）</h4><div class="chart"><canvas id="cQT3"></canvas></div></div>
+  </div>
+  <p class="muted">单车组纵轴越高越好（100% = 每次都最优），横轴为搜索量；另两组纵轴越低越好（1.0 / 0% = 最优），横轴为对数时间。三组里都出现同一条“精确 ↔ 快速”权衡曲线，但位置完全不同：单车问题的最优解只需几十微秒，多车问题的最优解要数百毫秒且很快超时。</p>
+
+  <h3>4 · 能力雷达（定性评分，选择最多 4 个算法叠加）</h3>
+  <div class="grid2">
+    <div class="card chart-card"><div class="chart tall"><canvas id="cRadar"></canvas></div></div>
+    <div class="card"><div class="controls" id="radarPick"></div>
+      <p class="muted">评分 1–5，依据本页证明（最优性 / 完备性）、实验（速度 / 可扩展性）与算法机制（动态适应 / 约束表达力）。这是定性定位工具，不是测量值。</p></div>
+  </div>
+</section>
+
+<!-- ============================ GAPS ============================ -->
+<section id="gaps">
+  <div class="kicker">Measured vs Optimal vs Theory</div>
+  <h2>差距全景：每种方法的结果离最优多远，随参数怎么变</h2>
+  <p class="lead">同一问题、同一批实例，所有方法都和<b>精确最优值</b>（或可证明的<b>下界</b>）比较；虚线是该方法的<b>理论保证</b>。每张图的横轴是一个“难度 / 预算”参数，用来看清两件事：理论界有多保守，以及方法在什么参数下开始失效。全部数据来自 Rust 参数扫描（<code>src/bin/sweeps.rs</code>，固定随机种子）。</p>
+  <div class="howto"><div><span class="hn">1</span><b>怎么读</b><p>纵轴“结果 / 最优”：1 表示最优，越高越差。指派用“差距 %”，对数轴上 0 画在 0.001</p></div>
+    <div><span class="hn">2</span><b>看哪里</b><p>实测曲线与虚线理论界之间的距离 = 理论的保守程度；曲线突然上扬或中断 = 失效点</p></div>
+    <div><span class="hn">3</span><b>说明什么</b><p>精确算法在多项式问题上永远是 1；启发式的差距随规模 / 预算变化，而且自己并不知道这个数</p></div></div>
+
+  <h3>1 · 单车最短路（1000 个随机查询）</h3>
+  <div class="grid2">
+    <div class="card chart-card"><h4>Weighted A*：实测代价比 vs 理论界 w</h4><div class="chart"><canvas id="cGw"></canvas></div>
+      <p class="muted">理论只保证 ≤ w 倍。实测平均只差万分之几，最坏也只有 2%（w ≤ 3）。界非常保守，但只有它是“保证”。</p></div>
+    <div class="card chart-card"><h4>Weighted A*：用最优率换扩展数</h4><div class="chart"><canvas id="cGwExp"></canvas></div>
+      <p class="muted">w 从 1 到 2，扩展数减半，最优率从 100% 掉到 62%。w &gt; 3 之后几乎没有额外收益。</p></div>
+    <div class="card chart-card"><h4>束搜索：束宽 k 与找到解的概率</h4><div class="chart"><canvas id="cGbeam"></canvas></div>
+      <p class="muted">k = 1 只有 59% 的查询能找到解，最坏路径长 48%；k ≥ 8 才稳定。剪枝方法的失效模式是“找不到”，而不只是“找得差”。</p></div>
+    <div class="card chart-card"><h4>精确方法：扩展量随查询距离</h4><div class="chart"><canvas id="cGdist"></canvas></div>
+      <p class="muted">所有精确方法结果都是 1.000×，差别只在搜索量。CH 的已定节点数几乎不随距离增长；GBFS（虚线）扩展少但不保证最优。</p></div>
+    <div class="card chart-card"><h4>IDA*：内存 O(深度) 的代价</h4><div class="chart"><canvas id="cGida"></canvas></div>
+      <p class="muted">同样最优，IDA* 不记 CLOSED，在有环、实数代价的图上反复重扩展：16–19 跳时比 A* 多三个数量级。</p></div>
+    <div class="card chart-card"><h4>ALT：地标数 k</h4><div class="chart"><canvas id="cGalt"></canvas></div>
+      <p class="muted">8 个地标让扩展数降到欧氏启发式的 40%，代价是 \(2kn\) 个浮点的预处理内存。</p></div>
+    <div class="card chart-card"><h4>蚁群 ACO：与最优的差距随迭代</h4><div class="chart"><canvas id="cGaco"></canvas></div>
+      <p class="muted">元启发式用在多项式问题上的样子：每轮要构造几十条完整路径，收敛到 1.5–2% 的差距后就停滞，而 A* 一次搜索就是精确的。</p></div>
+    <div class="card"><div class="label">精确方法总览（全部 = 最优）</div><div class="table-wrap" id="tGexact"></div>
+      <p class="muted">全源：Floyd–Warshall <span id="gApsp"></span>。</p></div>
+  </div>
+
+  <h3>2 · 多目标（8 个前沿最大的查询）</h3>
+  <div class="grid3">
+    <div class="card chart-card"><h4>NSGA-II 超体积随代数</h4><div class="chart"><canvas id="cGhv"></canvas></div></div>
+    <div class="card chart-card"><h4>前沿对比：精确 vs NSGA-II</h4><div class="chart"><canvas id="cGfront"></canvas></div></div>
+    <div class="card chart-card"><h4>三种方法能找回多少帕累托点</h4><div class="chart"><canvas id="cGcover"></canvas></div></div>
+  </div>
+  <p class="muted">本图前沿只有几个点，精确标签法毫秒级完成，NSGA-II 只是更慢地逼近同一个答案。加权和结构上就找不到非支撑点（约四分之一），与评估次数无关。</p>
+
+  <h3>3 · 多车协调（每个规模 8 个实例，<span id="gMlim"></span> ms 时限）</h3>
+  <div class="grid2">
+    <div class="card chart-card"><h4>解质量：SOC / 下界</h4><div class="chart"><canvas id="cGmRatio"></canvas></div>
+      <p class="muted">分母 = 各车独立最短路之和，对所有方法都成立。每条 ECBS 曲线都在它自己的理论界之下：w = 1.2 的不超过 1.2，w = 1.5 的不超过 1.5（灰虚线），w = 2 的最高到 1.56，界是 2。ECBS 自己算出的下界 Σlbᵢ 与这个独立下界几乎相同，所以它对每个解都能当场给出“最多差多少”的证书。PIBT / LaCAM 快，但解质量差 50–90%。</p></div>
+    <div class="card chart-card"><h4>可解率</h4><div class="chart"><canvas id="cGmSucc"></canvas></div>
+      <p class="muted">CBS 在 N = 16 之后全部超时；放宽到 w = 1.5 的 ECBS 能解到 64 台；LaCAM 完备（但 N ≥ 80 时仍会在时限内超时），PP / PIBT 不完备，失败率随密度上升。</p></div>
+    <div class="card chart-card"><h4>耗时</h4><div class="chart"><canvas id="cGmMs"></canvas></div></div>
+    <div class="card chart-card"><h4>联合状态 A* vs CBS（强交互的小规模实例）</h4><div class="chart"><canvas id="cGjoint"></canvas></div>
+      <p class="muted">朴素的联合状态搜索每加一台车，耗时乘以约 5–17 倍（分支因子 \((\Delta+1)^N\)），这就是需要 CBS 这类分解方法的原因。CBS 在个别强交互实例上同样会爆炸（N = 5 的尖峰）。</p></div>
+  </div>
+
+  <h3>4 · 任务指派（每个规模 5 个实例，代价 = 图上最短路距离）</h3>
+  <div class="grid2">
+    <div class="card chart-card"><h4>与最优的差距随规模</h4><div class="chart"><canvas id="cGaGap"></canvas></div>
+      <p class="muted">匈牙利 / 最小费用流 = 0（未画出）。固定预算的元启发式随规模变差：GA 在 N ≥ 80 时崩溃；SA 从 0 升到约 2%；贪心稳定地差 6–18%。</p></div>
+    <div class="card chart-card"><h4>耗时随规模</h4><div class="chart"><canvas id="cGaMs"></canvas></div>
+      <p class="muted">N = 160 时匈牙利只要约 1 ms，与贪心、固定预算的 SA 同一量级，却是精确的；禁忌搜索和 GA 反而慢 6–190 倍。问题是多项式的，“用启发式换速度”在这里换不到什么。</p></div>
+    <div class="card chart-card"><h4>拍卖算法：实测差距 vs 理论界 nε（N = <span id="gAbn"></span>）</h4><div class="chart"><canvas id="cGaEps"></canvas></div>
+      <p class="muted">理论界 \(n\varepsilon\) 比实测保守 1–3 个数量级；ε 每缩小 10 倍，出价轮数约增加 10 倍。</p></div>
+    <div class="card chart-card"><h4>相同评估预算下的元启发式</h4><div class="chart"><canvas id="cGaBud"></canvas></div>
+      <p class="muted">横轴统一为“评估过的候选解数”。禁忌搜索每步看完整个邻域，单位预算效率最高；GA 很快停滞。</p></div>
+  </div>
+  <div class="card"><div class="label">N = 160 的完整对比</div><div class="table-wrap" id="tGassign"></div></div>
+
+  <h3>5 · 汇总：理论保证 vs 本图实测最坏</h3>
+  <div class="card table-wrap flush" id="tGsum"></div>
+  <p class="muted">强化学习的对比（随机转移、隐藏拥堵、非平稳、样本效率）见 <a href="#rlwhen">RL 的适用范围</a>。</p>
+</section>
+
+<!-- ============================ BOUNDARY ============================ -->
+<section id="boundary">
+  <div class="kicker">Conclusions</div>
+  <h2>适用边界：在这张图上观察到什么</h2>
+  <div class="card table-wrap flush"><table id="tBoundary"></table></div>
+  <div class="conclusions" id="conclusions"></div>
+</section>
+
+<section id="repro">
+  <h2>代码与复现</h2>
+  <div class="grid2">
+  <div class="card">
+<pre style="margin:0;white-space:pre-wrap"><code>pixi run test-rs        # 正确性测试（A*≡Dijkstra、CBS≤PP、匈牙利≡暴力、D* Lite≡A*）
+pixi run experiments    # 运行全部实验，写入 web/data/*.json
+pixi run serve          # 打开 http://localhost:8765/web/
+pixi run demo-py        # Python 接入示例（PyO3）</code></pre>
+  </div>
+  <div class="card">
+<pre style="margin:0"><code>src/graph.rs loader.rs     数据接口层（CSR、GraphView、loader）
+src/astar.rs               生产用高性能 A*
+src/algo/                  BFS/Dijkstra/A*/D* Lite/帕累托/介数
+src/mapf/                  时空 A*/PP/CBS/预约/RHCR/混合
+src/opt/                   匈牙利/贪心/模拟退火
+src/rl/                    值迭代/Q-learning
+src/bin/experiments.rs     全部批量实验
+web/engine.js              交互实验台用的 JS 同构移植</code></pre>
+  </div>
+  </div>
+</section>
+</main>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/rust.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="engine.js"></script>
+<script src="specs.js"></script>
+<script src="concepts.js"></script>
+<script src="zoo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
